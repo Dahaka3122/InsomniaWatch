@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AssemblyTitle>InsomniaWatch</AssemblyTitle>
+    <Product>InsomniaWatch</Product>
+    <Version>1.0.0</Version>
+    <Description>Lightweight monitor for Windows sleep blockers, wake history, and powercfg /requestsoverride exceptions.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\InsomniaWatch.Core\InsomniaWatch.Core.csproj" />
+  </ItemGroup>
+
+</Project>
