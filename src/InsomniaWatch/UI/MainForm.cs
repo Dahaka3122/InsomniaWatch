@@ -3,6 +3,7 @@ using System.Text;
 using InsomniaWatch.Core.Commands;
 using InsomniaWatch.Core.Localization;
 using InsomniaWatch.Core.Models;
+using InsomniaWatch.Core.Monitoring;
 using InsomniaWatch.Services;
 using Microsoft.Win32;
 
@@ -381,26 +382,7 @@ public sealed class MainForm : Form
         };
 
         SystemEvents.PowerModeChanged += OnSystemPowerModeChanged;
-        _singleInstanceGuard.StartActivationListener(() =>
-        {
-            if (!IsDisposed && IsHandleCreated && !_isExiting)
-            {
-                try
-                {
-                    BeginInvoke(ShowFromTray);
-                }
-                catch (ObjectDisposedException) when (IsShuttingDown)
-                {
-                }
-                catch (InvalidOperationException) when (IsShuttingDown)
-                {
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Trace.TraceError(ex.ToString());
-                }
-            }
-        });
+        _singleInstanceGuard.StartActivationListener(() => TryBeginInvoke(ShowFromTray));
     }
 
     public void SetLanguage(AppLanguage language, bool persist = true)
@@ -709,71 +691,34 @@ public sealed class MainForm : Form
         return resource;
     }
 
-    private async Task InitializeMonitoringAsync()
+    private Task InitializeMonitoringAsync() => RunBackgroundAsync(async () =>
     {
-        try
+        await RefreshStartupStatusAsync();
+        await RefreshAllAsync(forceWakeHistory: true);
+        if (!IsDisposed)
         {
-            await RefreshStartupStatusAsync();
-            await RefreshAllAsync(forceWakeHistory: true);
-            if (!IsDisposed)
-            {
-                UpdatePollingTimerState();
-            }
+            UpdatePollingTimerState();
         }
-        catch (OperationCanceledException) when (IsShuttingDown)
-        {
-        }
-        catch (ObjectDisposedException) when (IsShuttingDown)
-        {
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Trace.TraceError(ex.ToString());
-        }
-    }
+    });
 
     private void OnSystemPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
-        if (e.Mode != PowerModes.Resume || IsDisposed || !IsHandleCreated || _isExiting)
+        if (e.Mode != PowerModes.Resume)
         {
             return;
         }
 
-        try
-        {
-            BeginInvoke(async () =>
-            {
-                try
-                {
-                    await Task.Delay(1500, _lifetimeToken);
-                    if (!IsDisposed && !_isExiting)
-                    {
-                        await RefreshAllAsync(forceWakeHistory: true);
-                    }
-                }
-                catch (OperationCanceledException) when (IsShuttingDown)
-                {
-                }
-                catch (ObjectDisposedException) when (IsShuttingDown)
-                {
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Trace.TraceError(ex.ToString());
-                }
-            });
-        }
-        catch (ObjectDisposedException) when (IsShuttingDown)
-        {
-        }
-        catch (InvalidOperationException) when (IsShuttingDown)
-        {
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Trace.TraceError(ex.ToString());
-        }
+        TryBeginInvoke(() => _ = HandleSystemResumeAsync());
     }
+
+    private Task HandleSystemResumeAsync() => RunBackgroundAsync(async () =>
+    {
+        await Task.Delay(1500, _lifetimeToken);
+        if (!IsDisposed && !_isExiting)
+        {
+            await RefreshAllAsync(forceWakeHistory: true);
+        }
+    });
 
     private Panel BuildHeaderPanel(
         out Label adminBadge,
@@ -1733,92 +1678,85 @@ public sealed class MainForm : Form
     {
         try
         {
-            bool nextIncludeOverrides = initialIncludeOverrides;
-            while (!IsDisposed && !_isExiting && !_lifetimeToken.IsCancellationRequested)
+            await RunBackgroundAsync(async () =>
             {
-                _pendingLiveRefresh = false;
-                _pendingIncludeOverrides = false;
-
-                int version = ++_liveRefreshVersion;
-                var lang = _language;
-                bool fetchOverrides = nextIncludeOverrides ||
-                                      _latestOverrides is null ||
-                                      !string.IsNullOrWhiteSpace(_latestOverrides.ErrorMessage);
-                bool fetchRequests = _isAdmin ||
-                                     _latestRequests is null ||
-                                     !string.IsNullOrWhiteSpace(_latestRequests.ErrorMessage);
-
-                _currentLiveRefreshIncludesOverrides = fetchOverrides;
-
-                if (!fetchRequests && !fetchOverrides)
+                bool nextIncludeOverrides = initialIncludeOverrides;
+                while (!IsDisposed && !_isExiting && !_lifetimeToken.IsCancellationRequested)
                 {
+                    _pendingLiveRefresh = false;
+                    _pendingIncludeOverrides = false;
+
+                    int version = ++_liveRefreshVersion;
+                    var lang = _language;
+                    bool fetchOverrides = nextIncludeOverrides ||
+                                          _latestOverrides is null ||
+                                          !string.IsNullOrWhiteSpace(_latestOverrides.ErrorMessage);
+                    bool fetchRequests = _isAdmin ||
+                                         _latestRequests is null ||
+                                         !string.IsNullOrWhiteSpace(_latestRequests.ErrorMessage);
+
+                    _currentLiveRefreshIncludesOverrides = fetchOverrides;
+
+                    if (!fetchRequests && !fetchOverrides)
+                    {
+                        if (!_pendingLiveRefresh)
+                        {
+                            break;
+                        }
+
+                        nextIncludeOverrides = _pendingIncludeOverrides;
+                        continue;
+                    }
+
+                    var requestsTask = fetchRequests
+                        ? _powerCfgClient.GetRequestsAsync(_lifetimeToken, lang)
+                        : null;
+                    var overridesTask = fetchOverrides
+                        ? _powerCfgClient.GetOverridesAsync(_lifetimeToken, lang)
+                        : null;
+
+                    if (requestsTask is not null && overridesTask is not null)
+                    {
+                        await Task.WhenAll(requestsTask, overridesTask);
+                    }
+                    else if (requestsTask is not null)
+                    {
+                        await requestsTask;
+                    }
+                    else if (overridesTask is not null)
+                    {
+                        await overridesTask;
+                    }
+
+                    if (IsDisposed || _isExiting || _lifetimeToken.IsCancellationRequested)
+                    {
+                        break;
+                    }
+
+                    if (version == _liveRefreshVersion && lang == _language)
+                    {
+                        if (requestsTask is not null)
+                        {
+                            _latestRequests = requestsTask.Result;
+                        }
+
+                        if (overridesTask is not null)
+                        {
+                            _latestOverrides = overridesTask.Result;
+                        }
+
+                        _lastUpdatedTimeText = DateTime.Now.ToString("HH:mm:ss");
+                        RenderLiveState();
+                    }
+
                     if (!_pendingLiveRefresh)
                     {
                         break;
                     }
 
                     nextIncludeOverrides = _pendingIncludeOverrides;
-                    continue;
                 }
-
-                var requestsTask = fetchRequests
-                    ? _powerCfgClient.GetRequestsAsync(_lifetimeToken, lang)
-                    : null;
-                var overridesTask = fetchOverrides
-                    ? _powerCfgClient.GetOverridesAsync(_lifetimeToken, lang)
-                    : null;
-
-                if (requestsTask is not null && overridesTask is not null)
-                {
-                    await Task.WhenAll(requestsTask, overridesTask);
-                }
-                else if (requestsTask is not null)
-                {
-                    await requestsTask;
-                }
-                else if (overridesTask is not null)
-                {
-                    await overridesTask;
-                }
-
-                if (IsDisposed || _isExiting || _lifetimeToken.IsCancellationRequested)
-                {
-                    break;
-                }
-
-                if (version == _liveRefreshVersion && lang == _language)
-                {
-                    if (requestsTask is not null)
-                    {
-                        _latestRequests = requestsTask.Result;
-                    }
-
-                    if (overridesTask is not null)
-                    {
-                        _latestOverrides = overridesTask.Result;
-                    }
-
-                    _lastUpdatedTimeText = DateTime.Now.ToString("HH:mm:ss");
-                    RenderLiveState();
-                }
-
-                if (!_pendingLiveRefresh)
-                {
-                    break;
-                }
-
-                nextIncludeOverrides = _pendingIncludeOverrides;
-            }
-        }
-        catch (OperationCanceledException) when (IsShuttingDown)
-        {
-        }
-        catch (ObjectDisposedException) when (IsShuttingDown)
-        {
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Trace.TraceError(ex.ToString());
+            });
         }
         finally
         {
@@ -1828,17 +1766,17 @@ public sealed class MainForm : Form
         }
     }
 
-    private async Task RefreshWakeHistoryAsync()
+    private Task RefreshWakeHistoryAsync()
     {
         if (IsDisposed || _isExiting || _lifetimeToken.IsCancellationRequested)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         int version = Interlocked.Increment(ref _wakeRefreshVersion);
         var lang = _language;
 
-        try
+        return RunBackgroundAsync(async () =>
         {
             var lastWakeTask = _powerCfgClient.GetLastWakeAsync(_lifetimeToken, lang);
             var eventsTask = _wakeEventReader.ReadRecentWakeEventsAsync(50, _lifetimeToken, lang);
@@ -1863,17 +1801,7 @@ public sealed class MainForm : Form
             _latestWakeEventsError = eventsTask.Result.ErrorMessage;
 
             RenderWakeHistory(_latestLastWake, _latestWakeEvents, _latestWakeEventsError);
-        }
-        catch (OperationCanceledException) when (IsShuttingDown)
-        {
-        }
-        catch (ObjectDisposedException) when (IsShuttingDown)
-        {
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Trace.TraceError(ex.ToString());
-        }
+        });
     }
 
     private void RenderLiveState()
@@ -1913,7 +1841,7 @@ public sealed class MainForm : Form
             .Append(snapshot.ErrorMessage).Append('|');
         foreach (var entry in snapshot.Entries)
         {
-            var (_, combinedFlags) = FindMatchingOverrides(entry, overrides);
+            var (_, combinedFlags) = OverrideMatcher.Match(entry, overrides);
             signatureBuilder.Append(entry.UniqueKey).Append('=')
                 .Append(combinedFlags).Append(';');
         }
@@ -1934,7 +1862,7 @@ public sealed class MainForm : Form
                 _requestsListView.Items.Clear();
                 foreach (var entry in snapshot.Entries)
                 {
-                    var (_, combinedFlags) = FindMatchingOverrides(entry, overrides);
+                    var (_, combinedFlags) = OverrideMatcher.Match(entry, overrides);
                     var item = new ListViewItem(FormatCategory(entry.Category));
                     item.SubItems.Add(FormatCallerType(entry.CallerType));
                     item.SubItems.Add(entry.OverrideName);
@@ -2153,55 +2081,18 @@ public sealed class MainForm : Form
 
     private void UpdateStatusAndTray(PowerRequestsSnapshot snapshot)
     {
-        TrayIconState iconState;
-        string badgeText;
-        Color badgeBack;
-        Color badgeFore;
-        string tooltip;
+        var presentation = MonitoringStatusEvaluator.Evaluate(snapshot, _strings);
+        var (iconState, badgeBack, badgeFore) = presentation.State switch
+        {
+            MonitoringVisualState.NeedsElevation => (TrayIconState.NeedsElevation, _palette.WarningBg, _palette.WarningFg),
+            MonitoringVisualState.ReadError => (TrayIconState.NeedsElevation, _palette.DangerBg, _palette.DangerFg),
+            MonitoringVisualState.UnrecognizedOutput => (TrayIconState.NeedsElevation, _palette.WarningBg, _palette.WarningFg),
+            MonitoringVisualState.Clear => (TrayIconState.Clear, _palette.SuccessBg, _palette.SuccessFg),
+            _ => (TrayIconState.Blocked, _palette.WarningBg, _palette.WarningFg)
+        };
 
-        if (snapshot.RequiresElevation)
-        {
-            iconState = TrayIconState.NeedsElevation;
-            badgeText = _strings.RequiresAdminStatus;
-            badgeBack = _palette.WarningBg;
-            badgeFore = _palette.WarningFg;
-            tooltip = _strings.TrayTooltipNeedsAdmin;
-        }
-        else if (!string.IsNullOrWhiteSpace(snapshot.ErrorMessage))
-        {
-            iconState = TrayIconState.NeedsElevation;
-            badgeText = _strings.PowerCfgReadErrorStatus;
-            badgeBack = _palette.DangerBg;
-            badgeFore = _palette.DangerFg;
-            tooltip = _strings.TrayTooltipReadError;
-        }
-        else if (snapshot.UnrecognizedOutput)
-        {
-            iconState = TrayIconState.NeedsElevation;
-            badgeText = _strings.PowerCfgUnrecognizedOutputStatus;
-            badgeBack = _palette.WarningBg;
-            badgeFore = _palette.WarningFg;
-            tooltip = _strings.TrayTooltipUnrecognizedOutput;
-        }
-        else if (snapshot.Entries.Count == 0)
-        {
-            iconState = TrayIconState.Clear;
-            badgeText = _strings.NoBlockersStatus;
-            badgeBack = _palette.SuccessBg;
-            badgeFore = _palette.SuccessFg;
-            tooltip = _strings.TrayTooltipNoBlockers;
-        }
-        else
-        {
-            iconState = TrayIconState.Blocked;
-            badgeText = _strings.ActiveBlockersBadge(snapshot.Entries.Count);
-            badgeBack = _palette.WarningBg;
-            badgeFore = _palette.WarningFg;
-            var firstName = snapshot.Entries[0].OverrideName;
-            tooltip = snapshot.Entries.Count == 1
-                ? _strings.TrayTooltipSingleBlocker(firstName)
-                : _strings.TrayTooltipMultipleBlockers(snapshot.Entries.Count, firstName);
-        }
+        var badgeText = presentation.BadgeText;
+        var tooltip = presentation.TrayTooltip;
 
         if (!string.Equals(_lastStatusBadgeText, badgeText, StringComparison.Ordinal))
         {
@@ -2272,7 +2163,7 @@ public sealed class MainForm : Form
             return;
         }
 
-        var (preferredName, combinedFlags) = FindMatchingOverrides(entry, _latestOverrides);
+        var (preferredName, combinedFlags) = OverrideMatcher.Match(entry, _latestOverrides);
         await OpenOverrideDialogAsync(
             requestEntry: entry,
             preExistingFlags: combinedFlags,
@@ -2394,50 +2285,38 @@ public sealed class MainForm : Form
         UseWaitCursor = true;
         try
         {
-            var result = await _powerCfgClient.ApplyOverrideAsync(args, _lifetimeToken, _language);
-            if (result.CancelledByUser || IsDisposed || _isExiting)
-            {
-                return;
-            }
+            await RunUserActionAsync(
+                async () =>
+                {
+                    var result = await _powerCfgClient.ApplyOverrideAsync(args, _lifetimeToken, _language);
+                    if (result.CancelledByUser || IsDisposed || _isExiting)
+                    {
+                        return;
+                    }
 
-            if (!result.IsSuccess)
-            {
-                var details = !string.IsNullOrWhiteSpace(result.ErrorMessage)
-                    ? result.ErrorMessage
-                    : !string.IsNullOrWhiteSpace(result.StandardError)
-                        ? result.StandardError
-                        : !string.IsNullOrWhiteSpace(result.StandardOutput)
-                            ? result.StandardOutput
-                            : _strings.CommandFailedWithExitCode(result.ExitCode);
+                    if (!result.IsSuccess)
+                    {
+                        var details = !string.IsNullOrWhiteSpace(result.ErrorMessage)
+                            ? result.ErrorMessage
+                            : !string.IsNullOrWhiteSpace(result.StandardError)
+                                ? result.StandardError
+                                : !string.IsNullOrWhiteSpace(result.StandardOutput)
+                                    ? result.StandardOutput
+                                    : _strings.CommandFailedWithExitCode(result.ExitCode);
 
-                MessageBox.Show(
-                    this,
-                    $"{_strings.ApplyOverrideErrorLead}\n\n{details}",
-                    _strings.ApplyOverrideErrorTitle,
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error);
-                return;
-            }
+                        MessageBox.Show(
+                            this,
+                            $"{_strings.ApplyOverrideErrorLead}\n\n{details}",
+                            _strings.ApplyOverrideErrorTitle,
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Error);
+                        return;
+                    }
 
-            await RefreshLiveStateAsync(includeOverrides: true);
-        }
-        catch (OperationCanceledException) when (IsShuttingDown)
-        {
-        }
-        catch (ObjectDisposedException) when (IsShuttingDown)
-        {
-        }
-        catch (Exception ex)
-        {
-            if (!IsDisposed)
-            {
-                MessageBox.Show(
-                    this,
-                    $"{_strings.ApplyOverrideErrorLead}\n\n{ex.Message}",
-                    _strings.ApplyOverrideErrorTitle,
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error);
-            }
+                    await RefreshLiveStateAsync(includeOverrides: true);
+                },
+                _strings.ApplyOverrideErrorTitle,
+                _strings.ApplyOverrideErrorLead);
         }
         finally
         {
@@ -2514,21 +2393,14 @@ public sealed class MainForm : Form
     {
         try
         {
-            _startupStatus = await _startupService.GetStatusAsync(_lifetimeToken, _language);
-            if (!IsDisposed && !_isExiting)
+            await RunBackgroundAsync(async () =>
             {
-                RenderStartupStatus();
-            }
-        }
-        catch (OperationCanceledException) when (IsShuttingDown)
-        {
-        }
-        catch (ObjectDisposedException) when (IsShuttingDown)
-        {
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Trace.TraceError(ex.ToString());
+                _startupStatus = await _startupService.GetStatusAsync(_lifetimeToken, _language);
+                if (!IsDisposed && !_isExiting)
+                {
+                    RenderStartupStatus();
+                }
+            });
         }
         finally
         {
@@ -2592,25 +2464,16 @@ public sealed class MainForm : Form
         }
 
         _bannerWrapUpdatePending = true;
-        try
+        if (!TryBeginInvoke(() =>
         {
-            BeginInvoke(() =>
+            _bannerWrapUpdatePending = false;
+            if (!IsShuttingDown)
             {
-                _bannerWrapUpdatePending = false;
-                if (!IsShuttingDown)
-                {
-                    UpdateBannerHintWrapWidth();
-                }
-            });
-        }
-        catch (InvalidOperationException) when (IsShuttingDown)
+                UpdateBannerHintWrapWidth();
+            }
+        }))
         {
             _bannerWrapUpdatePending = false;
-        }
-        catch (Exception ex)
-        {
-            _bannerWrapUpdatePending = false;
-            System.Diagnostics.Trace.TraceError(ex.ToString());
         }
     }
 
@@ -2662,36 +2525,28 @@ public sealed class MainForm : Form
 
         try
         {
-            var (result, updatedStatus) = await _startupService.SetAutostartWithStatusAsync(
-                targetEnabled,
-                _startupStatus.IsAlwaysRunAsAdminEnabled,
-                _lifetimeToken,
-                _language);
+            await RunUserActionAsync(
+                async () =>
+                {
+                    var (result, updatedStatus) = await _startupService.SetAutostartWithStatusAsync(
+                        targetEnabled,
+                        _startupStatus.IsAlwaysRunAsAdminEnabled,
+                        _lifetimeToken,
+                        _language);
 
-            if (updatedStatus is not null && !IsDisposed && !_isExiting)
-            {
-                _startupStatus = updatedStatus;
-                RenderStartupStatus();
-                statusApplied = true;
-            }
+                    if (updatedStatus is not null && !IsDisposed && !_isExiting)
+                    {
+                        _startupStatus = updatedStatus;
+                        RenderStartupStatus();
+                        statusApplied = true;
+                    }
 
-            if (!result.IsSuccess && !result.CancelledByUser && !IsDisposed)
-            {
-                ShowStartupCommandError(_strings.AutostartChangeErrorLead, result);
-            }
-        }
-        catch (OperationCanceledException) when (IsShuttingDown)
-        {
-        }
-        catch (ObjectDisposedException) when (IsShuttingDown)
-        {
-        }
-        catch (Exception ex)
-        {
-            if (!IsDisposed)
-            {
-                MessageBox.Show(this, ex.Message, _strings.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
+                    if (!result.IsSuccess && !result.CancelledByUser && !IsDisposed)
+                    {
+                        ShowStartupCommandError(_strings.AutostartChangeErrorLead, result);
+                    }
+                },
+                _strings.AppTitle);
         }
         finally
         {
@@ -2726,43 +2581,35 @@ public sealed class MainForm : Form
 
         try
         {
-            var (result, updatedStatus) = await _startupService.SetAlwaysRunAsAdminWithStatusAsync(
-                targetEnabled,
-                _lifetimeToken,
-                _language,
-                knownStatus: _startupStatus);
-
-            if (updatedStatus is not null && !IsDisposed && !_isExiting)
-            {
-                _startupStatus = updatedStatus;
-                RenderStartupStatus();
-                statusApplied = true;
-            }
-
-            if (!result.IsSuccess)
-            {
-                if (!result.CancelledByUser && !IsDisposed)
+            await RunUserActionAsync(
+                async () =>
                 {
-                    ShowStartupCommandError(_strings.AlwaysAdminChangeErrorLead, result);
-                }
-            }
-            else if (targetEnabled && !_isAdmin)
-            {
-                shouldOfferRestart = true;
-            }
-        }
-        catch (OperationCanceledException) when (IsShuttingDown)
-        {
-        }
-        catch (ObjectDisposedException) when (IsShuttingDown)
-        {
-        }
-        catch (Exception ex)
-        {
-            if (!IsDisposed)
-            {
-                MessageBox.Show(this, ex.Message, _strings.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
+                    var (result, updatedStatus) = await _startupService.SetAlwaysRunAsAdminWithStatusAsync(
+                        targetEnabled,
+                        _lifetimeToken,
+                        _language,
+                        knownStatus: _startupStatus);
+
+                    if (updatedStatus is not null && !IsDisposed && !_isExiting)
+                    {
+                        _startupStatus = updatedStatus;
+                        RenderStartupStatus();
+                        statusApplied = true;
+                    }
+
+                    if (!result.IsSuccess)
+                    {
+                        if (!result.CancelledByUser && !IsDisposed)
+                        {
+                            ShowStartupCommandError(_strings.AlwaysAdminChangeErrorLead, result);
+                        }
+                    }
+                    else if (targetEnabled && !_isAdmin)
+                    {
+                        shouldOfferRestart = true;
+                    }
+                },
+                _strings.AppTitle);
         }
         finally
         {
@@ -2890,40 +2737,67 @@ public sealed class MainForm : Form
         }
     }
 
-    private static (string? PreferredTargetName, OverrideRequestFlags CombinedFlags) FindMatchingOverrides(
-        PowerRequestEntry request,
-        PowerOverridesSnapshot? overrides)
+    private bool IsShutdownException(Exception ex) =>
+        IsShuttingDown && ex is OperationCanceledException or ObjectDisposedException or InvalidOperationException;
+
+    private bool TryBeginInvoke(Action action)
     {
-        if (overrides is null)
+        if (IsShuttingDown || !IsHandleCreated)
         {
-            return (null, OverrideRequestFlags.None);
+            return false;
         }
 
-        OverrideRequestFlags combined = OverrideRequestFlags.None;
-        string? primaryMatchName = null;
-        string? secondaryMatchName = null;
-
-        foreach (var ov in overrides.Entries)
+        try
         {
-            if (ov.CallerType != request.CallerType)
-            {
-                continue;
-            }
+            BeginInvoke(action);
+            return true;
+        }
+        catch (Exception ex) when (IsShutdownException(ex))
+        {
+            return false;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceError(ex.ToString());
+            return false;
+        }
+    }
 
-            if (string.Equals(ov.Name, request.OverrideName, StringComparison.OrdinalIgnoreCase))
+    private async Task RunBackgroundAsync(Func<Task> operation)
+    {
+        try
+        {
+            await operation();
+        }
+        catch (Exception ex) when (IsShutdownException(ex))
+        {
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceError(ex.ToString());
+        }
+    }
+
+    private async Task RunUserActionAsync(Func<Task> operation, string errorTitle, string? errorLead = null)
+    {
+        try
+        {
+            await operation();
+        }
+        catch (Exception ex) when (IsShutdownException(ex))
+        {
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceError(ex.ToString());
+            if (!IsDisposed)
             {
-                combined |= ov.Flags;
-                primaryMatchName ??= ov.Name;
-            }
-            else if (!string.IsNullOrEmpty(request.SecondaryIdentifier) &&
-                     string.Equals(ov.Name, request.SecondaryIdentifier, StringComparison.OrdinalIgnoreCase))
-            {
-                combined |= ov.Flags;
-                secondaryMatchName ??= ov.Name;
+                var message = string.IsNullOrWhiteSpace(errorLead)
+                    ? ex.Message
+                    : $"{errorLead}\n\n{ex.Message}";
+                MessageBox.Show(this, message, errorTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
-
-        return (primaryMatchName ?? secondaryMatchName, combined);
     }
 
     private static string BuildDetailsText(PowerRequestEntry entry)
