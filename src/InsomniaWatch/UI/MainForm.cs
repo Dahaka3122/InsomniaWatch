@@ -1909,6 +1909,7 @@ public sealed class MainForm : Form
         var signatureBuilder = new StringBuilder();
         signatureBuilder.Append(_language).Append('|')
             .Append(snapshot.RequiresElevation).Append('|')
+            .Append(snapshot.UnrecognizedOutput).Append('|')
             .Append(snapshot.ErrorMessage).Append('|');
         foreach (var entry in snapshot.Entries)
         {
@@ -1965,6 +1966,11 @@ public sealed class MainForm : Form
         else if (!string.IsNullOrWhiteSpace(snapshot.ErrorMessage))
         {
             _requestsEmptyLabel.Text = snapshot.ErrorMessage;
+            _requestsEmptyLabel.Visible = true;
+        }
+        else if (snapshot.UnrecognizedOutput && snapshot.Entries.Count == 0)
+        {
+            _requestsEmptyLabel.Text = _strings.RequestsUnrecognizedOutputEmpty;
             _requestsEmptyLabel.Visible = true;
         }
         else if (snapshot.Entries.Count == 0)
@@ -2168,6 +2174,14 @@ public sealed class MainForm : Form
             badgeBack = _palette.DangerBg;
             badgeFore = _palette.DangerFg;
             tooltip = _strings.TrayTooltipReadError;
+        }
+        else if (snapshot.UnrecognizedOutput)
+        {
+            iconState = TrayIconState.NeedsElevation;
+            badgeText = _strings.PowerCfgUnrecognizedOutputStatus;
+            badgeBack = _palette.WarningBg;
+            badgeFore = _palette.WarningFg;
+            tooltip = _strings.TrayTooltipUnrecognizedOutput;
         }
         else if (snapshot.Entries.Count == 0)
         {

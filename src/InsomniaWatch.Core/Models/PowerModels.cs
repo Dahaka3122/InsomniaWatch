@@ -71,7 +71,8 @@ public sealed record PowerRequestsSnapshot(
     bool RequiresElevation,
     string? ErrorMessage,
     IReadOnlyList<PowerRequestEntry> Entries,
-    string RawOutput);
+    string RawOutput,
+    bool UnrecognizedOutput = false);
 
 /// <summary>
 /// Pojedynczy skonfigurowany wyjątek z <c>powercfg /requestsoverride</c>.

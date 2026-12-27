@@ -26,6 +26,7 @@ public sealed class AppStrings
     public required string CheckingStatus { get; init; }
     public required string RequiresAdminStatus { get; init; }
     public required string PowerCfgReadErrorStatus { get; init; }
+    public required string PowerCfgUnrecognizedOutputStatus { get; init; }
     public required string NoBlockersStatus { get; init; }
     public required string RefreshIntervalPrefix { get; init; }
     public required string IntervalManual { get; init; }
@@ -36,6 +37,7 @@ public sealed class AppStrings
     public required string TrayTooltipStarting { get; init; }
     public required string TrayTooltipNeedsAdmin { get; init; }
     public required string TrayTooltipReadError { get; init; }
+    public required string TrayTooltipUnrecognizedOutput { get; init; }
     public required string TrayTooltipNoBlockers { get; init; }
 
     // Wspólne menu kontekstowe (2 kategorie)
@@ -79,6 +81,7 @@ public sealed class AppStrings
     public required string CtxCopyPath { get; init; }
     public required string RequestsLoading { get; init; }
     public required string RequestsNeedsElevationEmpty { get; init; }
+    public required string RequestsUnrecognizedOutputEmpty { get; init; }
     public required string RequestsNoBlockersEmpty { get; init; }
     public required string NoneLabel { get; init; }
     public required string CategoryOther { get; init; }
@@ -345,6 +348,7 @@ public sealed class AppStrings
         CheckingStatus = "Sprawdzanie...",
         RequiresAdminStatus = "Wymaga uprawnień administratora",
         PowerCfgReadErrorStatus = "Błąd odczytu powercfg",
+        PowerCfgUnrecognizedOutputStatus = "Nierozpoznany format powercfg",
         NoBlockersStatus = "Brak blokad uśpienia",
         RefreshIntervalPrefix = "Co:",
         IntervalManual = "Ręcznie",
@@ -354,6 +358,7 @@ public sealed class AppStrings
         TrayTooltipStarting = "InsomniaWatch: Uruchamianie...",
         TrayTooltipNeedsAdmin = "InsomniaWatch: Wymagane uprawnienia administratora",
         TrayTooltipReadError = "InsomniaWatch: Błąd odczytu stanu zasilania",
+        TrayTooltipUnrecognizedOutput = "InsomniaWatch: Nierozpoznany format wyjścia powercfg /requests",
         TrayTooltipNoBlockers = "InsomniaWatch: Brak blokad uśpienia",
 
         MenuCategorySystem = "System i uprawnienia",
@@ -394,6 +399,7 @@ public sealed class AppStrings
         CtxCopyPath = "Kopiuj pełną ścieżkę / opis",
         RequestsLoading = "Ładowanie danych...",
         RequestsNeedsElevationEmpty = "Odczyt powercfg /requests wymaga uprawnień administratora. Kliknij „Uruchom teraz jako admin” lub „Zawsze jako administrator” powyżej.",
+        RequestsUnrecognizedOutputEmpty = "Nie udało się rozpoznać formatu wyjścia powercfg /requests. Zaznacz „Pokaż surowy wynik powercfg /requests”, aby sprawdzić treść odpowiedzi.",
         RequestsNoBlockersEmpty = "Brak aktywnych blokad. Komputer może swobodnie przejść w stan uśpienia.",
         NoneLabel = "Brak",
         CategoryOther = "INNE",
@@ -494,6 +500,7 @@ public sealed class AppStrings
         CheckingStatus = "Checking...",
         RequiresAdminStatus = "Administrator rights required",
         PowerCfgReadErrorStatus = "powercfg read error",
+        PowerCfgUnrecognizedOutputStatus = "Unrecognized powercfg output",
         NoBlockersStatus = "No sleep blockers",
         RefreshIntervalPrefix = "Every:",
         IntervalManual = "Manual",
@@ -503,6 +510,7 @@ public sealed class AppStrings
         TrayTooltipStarting = "InsomniaWatch: Starting...",
         TrayTooltipNeedsAdmin = "InsomniaWatch: Administrator rights required",
         TrayTooltipReadError = "InsomniaWatch: Power state read error",
+        TrayTooltipUnrecognizedOutput = "InsomniaWatch: Unrecognized powercfg /requests output",
         TrayTooltipNoBlockers = "InsomniaWatch: No sleep blockers",
 
         MenuCategorySystem = "System & Permissions",
@@ -543,6 +551,7 @@ public sealed class AppStrings
         CtxCopyPath = "Copy full path / details",
         RequestsLoading = "Loading data...",
         RequestsNeedsElevationEmpty = "Reading powercfg /requests requires administrator rights. Click \"Run as admin now\" or \"Always as administrator\" above.",
+        RequestsUnrecognizedOutputEmpty = "Could not recognize the powercfg /requests output format. Check \"Show raw powercfg /requests output\" below to inspect the raw response.",
         RequestsNoBlockersEmpty = "No active blockers. Your computer can enter sleep mode normally.",
         NoneLabel = "None",
         CategoryOther = "OTHER",

@@ -70,6 +70,8 @@ public static class PowerRequestsParser
         var entries = new List<PowerRequestEntry>();
         PowerRequestCategory? currentCategory = null;
         int sectionOrdinal = 0;
+        int emptySectionMarkerCount = 0;
+        bool hasUnrecognizedContent = false;
 
         PowerCallerType pendingCallerType = PowerCallerType.Unknown;
         string? pendingRawCaller = null;
@@ -123,12 +125,14 @@ public static class PowerRequestsParser
 
             if (currentCategory is null)
             {
+                hasUnrecognizedContent = true;
                 continue;
             }
 
             if (IsEmptySectionMarker(trimmed))
             {
                 FlushPending();
+                emptySectionMarkerCount++;
                 continue;
             }
 
@@ -144,6 +148,10 @@ public static class PowerRequestsParser
             {
                 pendingReasonLines.Add(trimmed);
             }
+            else
+            {
+                hasUnrecognizedContent = true;
+            }
         }
 
         FlushPending();
@@ -158,12 +166,18 @@ public static class PowerRequestsParser
                 RawOutput: raw);
         }
 
+        bool unrecognizedOutput =
+            sectionOrdinal == 0 ||
+            hasUnrecognizedContent ||
+            (entries.Count == 0 && emptySectionMarkerCount == 0);
+
         return new PowerRequestsSnapshot(
             timestamp,
             RequiresElevation: false,
             ErrorMessage: null,
             Entries: entries,
-            RawOutput: raw);
+            RawOutput: raw,
+            UnrecognizedOutput: unrecognizedOutput);
     }
 
     internal static (string OverrideName, string? SecondaryIdentifier) ExtractCallerTarget(

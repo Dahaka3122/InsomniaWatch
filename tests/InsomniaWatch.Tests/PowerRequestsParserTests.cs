@@ -211,4 +211,86 @@ public sealed class PowerRequestsParserTests
         Assert.Equal("Realtek Audio", hardwareDriver.OverrideName);
         Assert.Equal(@"PCI\VEN_10EC&DEV_0897", hardwareDriver.SecondaryIdentifier);
     }
+
+    [Fact]
+    public void Parse_AllEmptySectionsOutput_IsRecognizedWithNoEntries()
+    {
+        const string output = """
+            DISPLAY:
+            None.
+
+            SYSTEM:
+            None.
+
+            AWAYMODE:
+            None.
+
+            EXECUTION:
+            None.
+
+            PERFBOOST:
+            None.
+
+            ACTIVELOCKSCREEN:
+            None.
+            """;
+
+        var snapshot = PowerRequestsParser.Parse(output, exitCode: 0);
+
+        Assert.False(snapshot.RequiresElevation);
+        Assert.Null(snapshot.ErrorMessage);
+        Assert.False(snapshot.UnrecognizedOutput);
+        Assert.Empty(snapshot.Entries);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   \r\n\t  ")]
+    public void Parse_EmptyOrWhitespaceOutputWithExitZero_SetsUnrecognizedOutput(string output)
+    {
+        var snapshot = PowerRequestsParser.Parse(output, exitCode: 0);
+
+        Assert.False(snapshot.RequiresElevation);
+        Assert.Null(snapshot.ErrorMessage);
+        Assert.True(snapshot.UnrecognizedOutput);
+        Assert.Empty(snapshot.Entries);
+    }
+
+    [Theory]
+    [InlineData("Unexpected status message\r\n")]
+    [InlineData("Error:\r\nSomething went wrong.\r\n")]
+    [InlineData("DISPLAY:\r\n")]
+    [InlineData("DISPLAY:\r\nNinguno.\r\n")]
+    public void Parse_UnsupportedFormatWithExitZero_SetsUnrecognizedOutput(string output)
+    {
+        var snapshot = PowerRequestsParser.Parse(output, exitCode: 0);
+
+        Assert.False(snapshot.RequiresElevation);
+        Assert.Null(snapshot.ErrorMessage);
+        Assert.True(snapshot.UnrecognizedOutput);
+        Assert.Empty(snapshot.Entries);
+    }
+
+    [Fact]
+    public void Parse_PartiallyRecognizedOutput_PreservesParsedEntriesAndSetsUnrecognizedOutput()
+    {
+        const string output = """
+            DISPLAY:
+            [PROCESS] \Device\HarddiskVolume3\Apps\chrome.exe
+            Video Wake Lock
+
+            SYSTEM:
+            [PROZESS] \Device\HarddiskVolume3\Apps\spotify.exe
+            """;
+
+        var snapshot = PowerRequestsParser.Parse(output, exitCode: 0);
+
+        Assert.False(snapshot.RequiresElevation);
+        Assert.Null(snapshot.ErrorMessage);
+        Assert.True(snapshot.UnrecognizedOutput);
+
+        var entry = Assert.Single(snapshot.Entries);
+        Assert.Equal(PowerRequestCategory.Display, entry.Category);
+        Assert.Equal("chrome.exe", entry.OverrideName);
+    }
 }
