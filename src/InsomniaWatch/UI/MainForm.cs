@@ -149,16 +149,14 @@ public sealed class MainForm : Form
     private bool _updatingIntervalControl;
     private bool _inBulkLanguageUpdate;
     private bool _disposed;
-    private Rectangle _lastClampedWorkArea;
-    private FormWindowState _lastClampedWindowState;
-    private int _lastClampedDpi;
-    private bool _clampingWindowBounds;
+    private readonly WindowPlacement _windowPlacement;
     private bool _bannerWrapUpdatePending;
 
     internal bool IsShuttingDown => _isExiting || _disposed || IsDisposed || _lifetimeToken.IsCancellationRequested;
 
     public MainForm(SingleInstanceGuard singleInstanceGuard, bool startMinimized)
     {
+        _windowPlacement = new WindowPlacement(this, BaseMinWidth, BaseMinHeight, () => _isExiting);
         _lifetimeToken = _lifetimeCts.Token;
         _singleInstanceGuard = singleInstanceGuard;
         _startMinimized = startMinimized;
@@ -371,7 +369,7 @@ public sealed class MainForm : Form
 
         _mainLayout.ResumeLayout(performLayout: true);
         ResumeLayout(performLayout: true);
-        ClampWindowBoundsToWorkingArea();
+        _windowPlacement.ClampToWorkingArea();
 
         _pollTimer = new System.Windows.Forms.Timer { Interval = _selectedIntervalMs };
         _pollTimer.Tick += async (_, _) =>
@@ -436,7 +434,7 @@ public sealed class MainForm : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        ClampWindowBoundsToWorkingArea();
+        _windowPlacement.ClampToWorkingArea();
         UpdateBannerHintWrapWidth();
         UpdateAllEmptyLabelWrapWidths();
     }
@@ -444,7 +442,7 @@ public sealed class MainForm : Form
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
         base.OnDpiChanged(e);
-        ClampWindowBoundsToWorkingArea(e.SuggestedRectangle);
+        _windowPlacement.ClampToWorkingArea(e.SuggestedRectangle);
         UpdateLastUpdatedLabelMinWidth();
         UpdateBannerHintWrapWidth();
         UpdateAllEmptyLabelWrapWidths();
@@ -453,169 +451,20 @@ public sealed class MainForm : Form
     protected override void OnLocationChanged(EventArgs e)
     {
         base.OnLocationChanged(e);
-        RefreshWindowBoundsIfScreenChanged();
+        if (_windowPlacement?.RefreshIfScreenChanged() == true)
+        {
+            UpdateBannerHintWrapWidth();
+            UpdateAllEmptyLabelWrapWidths();
+        }
     }
 
     protected override void OnResizeEnd(EventArgs e)
     {
         base.OnResizeEnd(e);
-        if (_clampingWindowBounds
-            || !IsHandleCreated
-            || !Visible
-            || WindowState == FormWindowState.Minimized
-            || IsDisposed
-            || _isExiting)
+        if (_windowPlacement?.HandleResizeEnd() == true)
         {
-            return;
-        }
-
-        Rectangle workArea = (Screen.FromControl(this) ?? Screen.PrimaryScreen)?.WorkingArea ?? Rectangle.Empty;
-        if (workArea.IsEmpty)
-        {
-            return;
-        }
-
-        if (workArea != _lastClampedWorkArea
-            || WindowState != _lastClampedWindowState
-            || DeviceDpi != _lastClampedDpi
-            || (WindowState == FormWindowState.Normal
-                && (Size.Width > workArea.Width || Size.Height > workArea.Height)))
-        {
-            ClampWindowBoundsToWorkingArea();
             UpdateBannerHintWrapWidth();
             UpdateAllEmptyLabelWrapWidths();
-        }
-        else if (WindowState == FormWindowState.Normal)
-        {
-            EnsureLocationWithinWorkingArea(workArea);
-        }
-    }
-
-    private void RefreshWindowBoundsIfScreenChanged()
-    {
-        if (_clampingWindowBounds
-            || !IsHandleCreated
-            || !Visible
-            || WindowState == FormWindowState.Minimized
-            || IsDisposed
-            || _isExiting)
-        {
-            return;
-        }
-
-        Rectangle workArea = (Screen.FromControl(this) ?? Screen.PrimaryScreen)?.WorkingArea ?? Rectangle.Empty;
-        if (workArea == _lastClampedWorkArea
-            && WindowState == _lastClampedWindowState
-            && DeviceDpi == _lastClampedDpi)
-        {
-            return;
-        }
-
-        ClampWindowBoundsToWorkingArea();
-        UpdateBannerHintWrapWidth();
-        UpdateAllEmptyLabelWrapWidths();
-    }
-
-    internal static (Size MinimumSize, Size ClampedSize) ComputeClampedWindowSizes(
-        Size desiredMinSize,
-        Size currentSize,
-        Rectangle workArea)
-    {
-        int maxMinWidth = Math.Max(320, workArea.Width - 24);
-        int maxMinHeight = Math.Max(240, workArea.Height - 24);
-
-        Size minSize = new Size(
-            Math.Min(desiredMinSize.Width, maxMinWidth),
-            Math.Min(desiredMinSize.Height, maxMinHeight));
-
-        int clampedWidth = Math.Clamp(currentSize.Width, minSize.Width, Math.Max(minSize.Width, workArea.Width));
-        int clampedHeight = Math.Clamp(currentSize.Height, minSize.Height, Math.Max(minSize.Height, workArea.Height));
-
-        return (minSize, new Size(clampedWidth, clampedHeight));
-    }
-
-    internal static Point ClampLocationToWorkingArea(
-        Point currentLocation,
-        Size windowSize,
-        Rectangle workArea)
-    {
-        int maxX = Math.Max(workArea.Left, workArea.Right - windowSize.Width);
-        int maxY = Math.Max(workArea.Top, workArea.Bottom - windowSize.Height);
-        int x = Math.Clamp(currentLocation.X, workArea.Left, maxX);
-        int y = Math.Clamp(currentLocation.Y, workArea.Top, maxY);
-        return new Point(x, y);
-    }
-
-    private void EnsureLocationWithinWorkingArea(Rectangle workArea)
-    {
-        if (!IsHandleCreated
-            || !Visible
-            || WindowState != FormWindowState.Normal
-            || IsDisposed
-            || _isExiting)
-        {
-            return;
-        }
-
-        Point clampedLocation = ClampLocationToWorkingArea(Location, Size, workArea);
-        if (Location == clampedLocation)
-        {
-            return;
-        }
-
-        bool previousGuard = _clampingWindowBounds;
-        _clampingWindowBounds = true;
-        try
-        {
-            Location = clampedLocation;
-        }
-        finally
-        {
-            _clampingWindowBounds = previousGuard;
-        }
-    }
-
-    private void ClampWindowBoundsToWorkingArea(Rectangle? suggestedBounds = null)
-    {
-        if (_clampingWindowBounds || IsDisposed || _isExiting)
-        {
-            return;
-        }
-
-        _clampingWindowBounds = true;
-        try
-        {
-            Screen? screen = suggestedBounds is { Width: > 0, Height: > 0 } rect
-                ? Screen.FromRectangle(rect)
-                : IsHandleCreated
-                    ? Screen.FromControl(this)
-                    : Screen.FromPoint(Cursor.Position);
-            screen ??= Screen.PrimaryScreen;
-            Rectangle workArea = screen?.WorkingArea ?? new Rectangle(0, 0, 1280, 720);
-            Size desiredMinSize = new Size(
-                LogicalToDeviceUnits(BaseMinWidth),
-                LogicalToDeviceUnits(BaseMinHeight));
-
-            var (minSize, clampedSize) = ComputeClampedWindowSizes(desiredMinSize, Size, workArea);
-            if (MinimumSize != minSize)
-            {
-                MinimumSize = minSize;
-            }
-
-            if (WindowState == FormWindowState.Normal && Size != clampedSize)
-            {
-                Size = clampedSize;
-            }
-
-            EnsureLocationWithinWorkingArea(workArea);
-
-            _lastClampedWorkArea = workArea;
-            _lastClampedWindowState = WindowState;
-            _lastClampedDpi = DeviceDpi;
-        }
-        finally
-        {
-            _clampingWindowBounds = false;
         }
     }
 
@@ -637,9 +486,10 @@ public sealed class MainForm : Form
             return;
         }
 
-        if (WindowState == FormWindowState.Normal && _lastClampedWindowState != FormWindowState.Normal)
+        if (_windowPlacement?.HandleRestoreToNormal() == true)
         {
-            RefreshWindowBoundsIfScreenChanged();
+            UpdateBannerHintWrapWidth();
+            UpdateAllEmptyLabelWrapWidths();
         }
     }
 

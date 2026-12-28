@@ -1009,7 +1009,7 @@ public sealed class OverrideDialog : Form
             return;
         }
 
-        Point clampedLocation = MainForm.ClampLocationToWorkingArea(Location, Size, workArea);
+        Point clampedLocation = WindowPlacement.ClampLocationToWorkingArea(Location, Size, workArea);
         if (Location == clampedLocation)
         {
             return;
