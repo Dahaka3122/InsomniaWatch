@@ -37,6 +37,17 @@ Figuring out why a Windows PC refused to sleep or woke up in the middle of the n
 - **Autostart and permanent admin mode**: Toggles sign-in startup and permanent elevation from the window or tray menu. When both are active, InsomniaWatch registers an elevated Windows Task Scheduler logon task with `--minimized` instead of `HKCU\...\Run`, because Windows skips elevated entries in the Run registry key at sign-in.
 - **English and Polish UI**: Switches between English and Polish at runtime without restarting. Built with .NET 10 and WinForms, with native Dark and Light theme support and no third-party runtime packages or embedded browser engine.
 
+## Resource Usage
+
+Sample measurements taken on Windows 11 Pro (AMD Ryzen 5 5600X, 12 logical threads) running the `Release` framework-dependent .NET 10 build as administrator, averaged over ~26 s windows:
+
+| Mode | Polling Interval | RAM (Private Working Set) | Total Working Set | CPU (`InsomniaWatch.exe`) |
+| --- | --- | --- | --- | --- |
+| Main window open | 3 s (default) | 26.9 MB | 92.4 MB | 0.03% total (0.41% of 1 thread) |
+| Hidden in system tray | 10 s (throttled) | 27.9 MB | 93.5 MB | 0.01% total (0.12% of 1 thread) |
+
+Private Working Set corresponds to the Memory column in Windows Task Manager (`Win32_PerfRawData_PerfProc_Process.WorkingSetPrivate`). Total Working Set includes shared Windows and .NET runtime DLLs. CPU figures measure `InsomniaWatch.exe` via `Process.TotalProcessorTime`. Each poll also spawns a short-lived `powercfg.exe /requests` process (and `/requestsoverride` every 10th poll).
+
 ## Requirements & Building
 
 Requires Windows 10 or Windows 11 and the [.NET 10 SDK](https://dotnet.microsoft.com/).
